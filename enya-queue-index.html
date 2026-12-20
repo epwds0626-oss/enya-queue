@@ -447,10 +447,12 @@ function startAutoReturn(elId) {
 }
 
 // ベル（LINEなし）受付
+let bellRegistering = false;   // 続けて押したときの二重登録を防ぐ
 async function registerQueue(isBell) {
-  if (!isBell) return;
+  if (!isBell || bellRegistering) return;
   const name = document.getElementById('name-input').value.trim();
   if (!name) return;
+  bellRegistering = true;
   stopLineWatch();
   try {
     const entry = {
@@ -467,7 +469,14 @@ async function registerQueue(isBell) {
     };
     const result = await window._push(window._queueRef, entry);
     window._lastBellKey = result.key;
-  } catch(e) { console.error(e); }
+  } catch(e) {
+    // 登録できていないのに「受付完了」を出さない
+    console.error(e);
+    bellRegistering = false;
+    alert('登録できませんでした。通信を確かめて、もう一度押すか、スタッフにお声がけください。');
+    return;
+  }
+  bellRegistering = false;
   document.getElementById('steps').style.display = 'none';
   showScreen('screen4b');
 }
