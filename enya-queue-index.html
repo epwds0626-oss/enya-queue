@@ -11,6 +11,8 @@
   * { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
   :root { --navy:#1a2744; --gold:#c8a84b; --cream:#fdf8f0; --text:#1a2744; --gray:#8a8a8a; --border:#ddd5c0; --green:#27ae60; --reset:#c0392b; }
   body { font-family:'Hiragino Sans','Hiragino Kaku Gothic ProN','Noto Sans JP',sans-serif; background:var(--navy); min-height:100vh; display:flex; flex-direction:column; align-items:center; justify-content:flex-start; padding:24px 16px; }
+  .offline-bar { display:none; background:#c0392b; color:#fff; font-size:14px; font-weight:700; line-height:1.6; padding:12px 16px; text-align:center; border-radius:12px; width:100%; max-width:420px; margin-bottom:12px; }
+  .offline-bar.show { display:block; }
   .card { background:var(--cream); border-radius:16px; width:100%; max-width:420px; overflow:hidden; box-shadow:0 8px 40px rgba(0,0,0,.4); }
   .card-header { background:var(--navy); padding:20px 24px 16px; text-align:center; border-bottom:3px solid var(--gold); }
   .store-name { color:var(--gold); font-size:22px; font-weight:700; letter-spacing:.12em; }
@@ -87,6 +89,7 @@
 </style>
 </head>
 <body>
+<div class="offline-bar" id="offline-bar" role="alert">⚠️ 通信が切れています<br>スタッフにお声がけください</div>
 <div class="card">
   <div class="card-header">
     <div class="store-name">えんやどっと丸</div>
@@ -165,7 +168,7 @@
         <p>③ 送信すると<strong>自動で受付完了</strong>になります</p>
       </div>
       <button class="btn-primary btn-waiting-wobble" id="btn-register" disabled>📲 LINEからの「1」を待っています...</button>
-      <button class="btn-no-line" style="margin-top:12px;" onclick="registerQueue(true)">🔔 LINEをお持ちでない方はこちら</button>
+      <button class="btn-no-line" id="btn-bell" style="margin-top:12px;" onclick="registerQueue(true)">🔔 LINEをお持ちでない方はこちら</button>
       <span class="btn-back" onclick="goStep(3)">← 戻る</span>
       <span class="btn-reset" onclick="resetAll()">↺ 最初からやり直す</span>
     </div>
@@ -290,6 +293,15 @@ window._serverNow = () => Date.now() + serverOffset;
 
 // 最新の待ちリスト（二重登録チェック用）
 let latestQueue = {};
+
+// 通信が5秒以上切れたら、赤い帯で知らせる
+let offlineTimer = null;
+onValue(ref(db, '.info/connected'), (s) => {
+  clearTimeout(offlineTimer);
+  const bar = document.getElementById('offline-bar');
+  if (s.val() === true) bar.classList.remove('show');
+  else offlineTimer = setTimeout(() => bar.classList.add('show'), 5000);
+});
 
 onValue(queueRef, (snapshot) => {
   const data = snapshot.val();
@@ -417,7 +429,7 @@ let lineRegistering = false;
 let lineRegistered = false;
 
 function startLineWatch() {
-  if (lineWatchUnsub || lineRegistered) return;
+  if (lineWatchUnsub || lineRegistered || bellRegistering) return;   // ベルで登録中は、LINEで二重に登録しない
   const since = window._serverNow() - LINE_LOOKBACK_MS;
   lineWatchUnsub = window._watchLineUsers(since, (userId) => {
     if (lineRegistering || lineRegistered) return;
@@ -493,11 +505,14 @@ function startAutoReturn(elId) {
 // ベル（LINEなし）受付
 let bellRegistering = false;   // 続けて押したときの二重登録を防ぐ
 async function registerQueue(isBell) {
-  if (!isBell || bellRegistering) return;
+  if (!isBell || bellRegistering || lineRegistering || lineRegistered) return;   // LINEで登録中・登録済みの時も受けない
   const name = document.getElementById('name-input').value.trim();
   if (!name) return;
   bellRegistering = true;
   stopLineWatch();
+  const bellBtn = document.getElementById('btn-bell');
+  const bellText = bellBtn.textContent;
+  bellBtn.textContent = '登録中...';
   try {
     const entry = {
       name,
@@ -517,6 +532,8 @@ async function registerQueue(isBell) {
     // 登録できていないのに「受付完了」を出さない
     console.error(e);
     bellRegistering = false;
+    bellBtn.textContent = bellText;
+    if (document.getElementById('screen4').classList.contains('active')) startLineWatch();
     alert('登録できませんでした。通信を確かめて、もう一度押すか、スタッフにお声がけください。');
     return;
   }
